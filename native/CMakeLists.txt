@@ -25,6 +25,7 @@ set(BOTW_JNILIBS "${APKROOT}/app/src/main/jniLibs/arm64-v8a" CACHE PATH "where l
 # does not expose (no "sve" in /proc/cpuinfo), so the compiler emits instructions (rdvl, ptrue, ...) that raise
 # SIGILL. cortex-a78 is Armv8.2-A without SVE and runs on every core of this SoC.
 set(BOTW_CPU "cortex-a78" CACHE STRING "-mcpu for generated code (must not enable SVE on devices without it)")
+option(BOTW_SOURCE_CHECK "Compile open-source native objects without guest code" OFF)
 set(BOTW_PGO "" CACHE STRING "PGO mode: gen | use")
 set(BOTW_PGO_DATA "" CACHE FILEPATH "merged .profdata (BOTW_PGO=use)")
 
@@ -73,6 +74,7 @@ file(CREATE_LINK ${BOTW_DEPS}/glslang/SPIRV ${GLSLANG_INC}/glslang/SPIRV SYMBOLI
 add_subdirectory(${BOTW_DEPS}/libadrenotools adrenotools EXCLUDE_FROM_ALL)
 
 # ---------------------------------------------------------------- guest code (your dump)
+if(NOT BOTW_SOURCE_CHECK)
 file(GLOB GUEST_SOURCES CONFIGURE_DEPENDS ${BOTW_GENERATED}/fn_*.cpp ${BOTW_GENERATED}/big_*.cpp
   ${BOTW_GENERATED}/huge_*.cpp ${BOTW_GENERATED}/table.cpp ${BOTW_GENERATED}/hle_stubs.cpp)
 file(GLOB BIG_SOURCES CONFIGURE_DEPENDS ${BOTW_GENERATED}/big_*.cpp)
@@ -86,6 +88,7 @@ target_compile_options(guest PRIVATE -O2 -w -fwrapv -fno-strict-aliasing -ffp-co
 set_source_files_properties(${BIG_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
 set_source_files_properties(${HUGE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O0")
 set_source_files_properties(${BOTW_GENERATED}/table.cpp PROPERTIES COMPILE_OPTIONS "-O0")
+endif()
 
 # ---------------------------------------------------------------- vendored Cemu Latte layer (Vulkan)
 file(GLOB_RECURSE CEMU_SOURCES CONFIGURE_DEPENDS
@@ -127,6 +130,11 @@ target_include_directories(runtime_obj PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src $
 target_compile_options(runtime_obj PRIVATE -Wall -Wno-unused-function -Wno-unused-variable -fwrapv -flax-vector-conversions
   -mcpu=${BOTW_CPU} ${PGO_COMPILE})
 target_link_libraries(runtime_obj PRIVATE SDL3::SDL3 fmt::fmt)
+
+# Source checks intentionally do not link a game binary.
+if(BOTW_SOURCE_CHECK)
+  return()
+endif()
 
 # ---------------------------------------------------------------- libmain.so
 add_library(main SHARED $<TARGET_OBJECTS:runtime_obj> $<TARGET_OBJECTS:guest> $<TARGET_OBJECTS:cemu_gpu>)

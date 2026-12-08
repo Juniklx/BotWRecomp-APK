@@ -1,0 +1,59 @@
+name: V1 source validation
+on:
+  push:
+    branches: [v1-profiler]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake unzip
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Verify engine pin and fetch source dependencies
+        run: |
+          test "$(git -C engine rev-parse HEAD)" = "72dfa52bfd465ca9457f50857ed88aba40151ced"
+          bash scripts/fetch_deps.sh
+      - name: Configure native sources without guest code
+        run: |
+          cmake -S native -B build/source-check -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release -DBOTW_SOURCE_CHECK=ON
+      - name: Compile changed native translation units
+        shell: bash
+        run: |
+          set -euo pipefail
+          ninja -C build/source-check -t targets all > build/source-check/targets.txt
+          for src in VulkanRenderer.cpp VulkanAPI.cpp thread.cpp main.cpp; do
+            mapfile -t targets < <(awk -v src="$src" '$1 ~ /^CMakeFiles\/(cemu_gpu|runtime_obj)\.dir\// && $1 ~ ("/" src "\\.o:$") {sub(/:$/, "", $1); print $1}' build/source-check/targets.txt)
+            if [ "${#targets[@]}" -ne 1 ]; then
+              printf 'Expected one target for %s, got %s\n' "$src" "${#targets[@]}"
+              exit 1
+            fi
+            ninja -C build/source-check -j2 "${targets[0]}"
+          done
+      - name: Build launcher only (no game)
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+      - name: Verify launcher contains no game engine
+        run: |
+          if unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -E '(^|/)libmain\.so$'; then
+            echo "Unexpected native game library"; exit 1
+          fi
+          echo "Launcher/source validation only; no playable APK is published."
