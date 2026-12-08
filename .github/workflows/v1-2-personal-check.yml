@@ -1,0 +1,25 @@
+name: V1.2 personal build script checks
+on:
+  push:
+    branches: [v1.2-personal]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  static-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shell and notebook syntax
+        run: |
+          bash -n scripts/setup_personal_linux.sh scripts/build_personal.sh
+          python3 - <<'PY'
+          import ast, json
+          with open('notebooks/BotWRecomp_V1_2.ipynb') as f:
+              notebook = json.load(f)
+          assert notebook['nbformat'] == 4
+          for cell in notebook['cells']:
+              if cell['cell_type'] == 'code':
+                  ast.parse(''.join(cell['source']))
+          print('Notebook Python and shell syntax valid. No game data built.')
+          PY
